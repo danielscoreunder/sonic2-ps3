@@ -8,6 +8,15 @@
 void OpenDevMenuVita();
 extern const unsigned char ps3Font[]; // generated from the Vita font by prepare.py
 
+// progress notes in USRDIR/boot.txt, to show how far a start-up got
+void ps3Boot(const char *step)
+{
+    if (FILE *f = fopen(BASE_PATH "boot.txt", "a")) {
+        fprintf(f, "%s\n", step);
+        fclose(f);
+    }
+}
+
 static SDL_Window *win;
 static SDL_Renderer *ren;
 static SDL_Texture *game, *menuTex;
@@ -172,12 +181,16 @@ void draw() {} // drawn on top at present time
 void vglInitExtended(int, int, int, int, int)
 {
     softgl::resize(PS3_W, PS3_H);
+    // the Vita path this follows never starts SDL's video
+    if (SDL_InitSubSystem(SDL_INIT_VIDEO)) ps3Boot(SDL_GetError());
+    ps3Boot("video started");
     win  = SDL_CreateWindow("Sonic 2", 0, 0, 1280, 720, SDL_WINDOW_FULLSCREEN);
     ren  = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
     game = SDL_CreateTexture(ren, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, PS3_W, PS3_H);
     menuTex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, 320, 240);
     SDL_SetTextureBlendMode(menuTex, SDL_BLENDMODE_BLEND);
     Engine.window = win;
+    ps3Boot(win && ren && game && menuTex ? "window ready" : SDL_GetError());
 }
 void vglSwapBuffers(int)
 {
@@ -197,4 +210,6 @@ void vglSwapBuffers(int)
         }
     }
     SDL_RenderPresent(ren);
+    static bool first = true;
+    if (first) ps3Boot("first frame shown"), first = false;
 }
