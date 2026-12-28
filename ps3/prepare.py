@@ -22,13 +22,20 @@ def port(src):
 #include <sys/stat.h>
 #include <net/net.h>
 #include <sysmodule/sysmodule.h>
+#include <sys/process.h>
+// the default main thread stack is far too small for the engine (the Vita build asks for 1 MB too)
+SYS_PROCESS_PARAM(1001, 0x100000);
+void ps3Boot(const char *step);
 static void InitVita()
 {
+    remove(BASE_PATH "boot.txt");
+    ps3Boot("main reached");
     mkdir(BASE_PATH "mods", 0777);
     int UnpackScripts(const std::string &base);
     UnpackScripts(BASE_PATH);
     sysModuleLoad(SYSMODULE_NET);
     netInitialize();
+    ps3Boot("network ready");
 }
 #define sceKernelExitProcess(x) exit(x)
 #else
@@ -39,6 +46,16 @@ static void InitVita()
     for needed in ("void OpenDevMenuVita()", "vitaui::update()", "vitaui::draw()", "vglSwapBuffers("):
         if needed not in engine:
             raise SystemExit(f"RetroEngine.cpp is missing {needed}")
+
+    boot = """#ifdef __PS3__
+    ps3Boot("starting engine");
+#endif
+    Engine.Init();
+#ifdef __PS3__
+    ps3Boot(Engine.running ? "engine ready" : "engine stopped (is Data.rsdk in USRDIR?)");
+#endif
+"""
+    sub(main, "    Engine.Init();\n", boot, 1)
 
     skip = {"VitaOverlay.cpp", "main.cpp"}
     for f in list(r.rglob("*.cpp")) + list(r.rglob("*.hpp")):
