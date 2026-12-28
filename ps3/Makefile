@@ -23,8 +23,11 @@ sonic2.elf: $(OBJS)
 	$(CC) $(CFLAGS) -std=gnu99 -c $< -o $@
 sonic2.self: sonic2.elf
 	cp $< sonic2.stripped.elf && $(STRIP) sonic2.stripped.elf && $(SPRX) sonic2.stripped.elf && $(FSELF) sonic2.stripped.elf $@
+# the SDK has no variable for make_self_npdrm; fall back to the fake-signed .self if the tool is missing
 pkg: sonic2.self
-	rm -rf pkg && mkdir -p pkg/USRDIR && $(MAKE_SELF_NPDRM) sonic2.stripped.elf pkg/USRDIR/EBOOT.BIN $(CONTENTID)
-	cp $(ROOT)/cacert.pem pkg/USRDIR/ && cp ICON0.PNG pkg/ 2>/dev/null || true
-	$(SFO) --title "$(TITLE)" --appid "$(APPID)" -f $(PS3DEV)/bin/sfo.xml pkg/PARAM.SFO
-	$(PKG) --contentid $(CONTENTID) pkg/ $(ROOT)/sonic2-ps3.pkg
+	rm -rf pkg && mkdir -p pkg/USRDIR
+	if command -v make_self_npdrm; then make_self_npdrm sonic2.stripped.elf pkg/USRDIR/EBOOT.BIN $(CONTENTID); else cp sonic2.self pkg/USRDIR/EBOOT.BIN; fi
+	cp $(ROOT)/cacert.pem pkg/USRDIR/
+	xml=$$(ls $(SFOXML) $(PS3DEV)/bin/sfo.xml $(PSL1GHT)/bin/sfo.xml 2>/dev/null | head -n 1); \
+	$(or $(SFO),sfo.py) --title "$(TITLE)" --appid "$(APPID)" -f "$$xml" pkg/PARAM.SFO
+	$(or $(PKG),pkg.py) --contentid $(CONTENTID) pkg/ $(ROOT)/sonic2-ps3.pkg
