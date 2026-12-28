@@ -1,0 +1,476 @@
+diff --git a/RSDKv4/Audio.cpp b/RSDKv4/Audio.cpp
+index 9413f2a..4973bf7 100644
+--- a/RSDKv4/Audio.cpp
++++ b/RSDKv4/Audio.cpp
+@@ -567,6 +567,7 @@ bool PlayMusic(int track, int musStartPos)
+             if (track < 0 || track >= TRACK_COUNT) {
+                 StopMusic(true);
+                 currentMusicTrack = -1;
++                UnlockAudioDevice();
+                 return false;
+             }
+             musicStartPos     = musStartPos;
+diff --git a/RSDKv4/Audio.hpp b/RSDKv4/Audio.hpp
+index b257ad9..fae846c 100644
+--- a/RSDKv4/Audio.hpp
++++ b/RSDKv4/Audio.hpp
+@@ -18,8 +18,15 @@
+ 
+ #if RETRO_USING_SDL1 || RETRO_USING_SDL2
+ 
++#if RETRO_USING_SDL2
++// SDL_LockAudio() only locks the legacy device 1, not one opened with SDL_OpenAudioDevice
++extern SDL_AudioDeviceID audioDevice;
++#define LockAudioDevice()   SDL_LockAudioDevice(audioDevice)
++#define UnlockAudioDevice() SDL_UnlockAudioDevice(audioDevice)
++#else
+ #define LockAudioDevice()   SDL_LockAudio()
+ #define UnlockAudioDevice() SDL_UnlockAudio()
++#endif
+ 
+ #else
+ #define LockAudioDevice()   ;
+diff --git a/RSDKv4/Drawing.cpp b/RSDKv4/Drawing.cpp
+index 9f4b6d2..c0e24d3 100644
+--- a/RSDKv4/Drawing.cpp
++++ b/RSDKv4/Drawing.cpp
+@@ -1,4 +1,7 @@
+ #include "RetroEngine.hpp"
++#ifdef __vita__
++#include "VitaOverlay.hpp"
++#endif
+ 
+ ushort blendLookupTable[0x20 * 0x100];
+ ushort subtractLookupTable[0x20 * 0x100];
+@@ -63,6 +66,15 @@ int InitRenderDevice()
+     setenv("SDL_AUDIODRIVER", "openslES", 1);   // This is a workaround to eliminate audio delay, since we use SDL 2.28 (as of this commit this is coming from.)
+                                                 // This could be resolved by properly updating SDL to 2.32.10, but that'd involve updating a lot of app related files.
+ #endif
++    #ifdef __vita__
++    // vitaGL owns the display, so SDL only does audio, pads and timing
++    SDL_Init(SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER | SDL_INIT_EVENTS);
++    vglInitExtended(0, 960, 544, 0x1800000, SCE_GXM_MULTISAMPLE_NONE);
++    SCREEN_CENTERX           = SCREEN_XSIZE / 2;
++    Engine.windowScale       = 1;
++    Engine.screenRefreshRate = 60;
++    Engine.startFullScreen   = false;
++#else
+     SDL_Init(SDL_INIT_EVERYTHING);
+ 
+     SDL_DisableScreenSaver();
+@@ -148,6 +160,7 @@ int InitRenderDevice()
+     if (SDL_GetDisplayMode(0, 0, &disp) == 0) {
+         Engine.screenRefreshRate = disp.refresh_rate;
+     }
++#endif // __vita__
+ 
+ #endif
+ 
+@@ -203,11 +216,18 @@ int InitRenderDevice()
+ #if RETRO_USING_OPENGL
+ 
+     // Init GL
++#ifdef __vita__
++    // let the display pace the game: the software timer alone drifts against the 60Hz screen and stutters
++    Engine.vsync = true;
++    vglWaitVblankStart(GL_TRUE);
++    vitaui::init();
++#else
+     Engine.glContext = SDL_GL_CreateContext(Engine.window);
+ 
+     SDL_GL_SetSwapInterval(Engine.vsync ? 1 : 0);
++#endif
+ 
+-#if RETRO_PLATFORM != RETRO_ANDROID && RETRO_PLATFORM != RETRO_OSX
++#if RETRO_PLATFORM != RETRO_ANDROID && RETRO_PLATFORM != RETRO_OSX && !defined(__vita__)
+     GLenum err = glewInit();
+     if (err != GLEW_OK && err != GLEW_ERROR_NO_GLX_DISPLAY) {
+         PrintLog("glew init error:");
+@@ -223,7 +243,9 @@ int InitRenderDevice()
+     glDisable(GL_LIGHTING);
+     glEnable(GL_TEXTURE_2D);
+     glDisable(GL_DEPTH_TEST);
++#ifndef __vita__
+     glDisable(GL_DITHER);
++#endif
+     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+     glDisable(GL_BLEND);
+     glEnable(GL_CULL_FACE);
+@@ -239,6 +261,10 @@ int InitRenderDevice()
+     displaySettings.width  = SCREEN_XSIZE_CONFIG * Engine.windowScale;
+     displaySettings.height = SCREEN_YSIZE * Engine.windowScale;
+ #endif
++#ifdef __vita__
++    displaySettings.width  = 960;
++    displaySettings.height = 544;
++#endif
+ 
+     textureList[0].id = -1;
+     SetupViewport();
+@@ -267,7 +293,9 @@ int InitRenderDevice()
+ #endif
+ #endif
+ 
+-#if RETRO_PLATFORM != RETRO_ANDROID
++#if defined(__vita__)
++    SetScreenDimensions(960, 544);
++#elif RETRO_PLATFORM != RETRO_ANDROID
+     SetScreenDimensions(SCREEN_XSIZE_CONFIG * Engine.windowScale, SCREEN_YSIZE * Engine.windowScale);
+ #else
+     SetScreenDimensions(SCREEN_XSIZE, SCREEN_YSIZE);
+@@ -1006,8 +1034,13 @@ void DrawObjectList(int Layer)
+         }
+     }
+ }
++bool skipFrameDraw = false; // set for the game ticks that are not shown
++
+ void DrawStageGFX()
+ {
++    if (skipFrameDraw)
++        return;
++
+     waterDrawPos = waterLevel - yScrollOffset;
+ 
+ #if RETRO_SOFTWARE_RENDER
+diff --git a/RSDKv4/Input.cpp b/RSDKv4/Input.cpp
+index 935d855..b57ceb1 100644
+--- a/RSDKv4/Input.cpp
++++ b/RSDKv4/Input.cpp
+@@ -1,4 +1,7 @@
+ #include "RetroEngine.hpp"
++#ifdef __vita__
++#include "VitaOverlay.hpp"
++#endif
+ 
+ InputData keyPress = InputData();
+ InputData keyDown  = InputData();
+@@ -323,6 +326,14 @@ void ReleaseInputDevices()
+ 
+ void ProcessInput()
+ {
++#ifdef __vita__
++    if (vitaui::blocksGame()) {
++        for (int i = 0; i <= INPUT_ANY; i++)
++            if (inputDevice[i].hold || inputDevice[i].press)
++                inputDevice[i].setReleased();
++        return;
++    }
++#endif
+ #if RETRO_USING_SDL2
+     int length           = 0;
+     const byte *keyState = SDL_GetKeyboardState(&length);
+diff --git a/RSDKv4/ModAPI.cpp b/RSDKv4/ModAPI.cpp
+index 59ad313..7c0c2b5 100644
+--- a/RSDKv4/ModAPI.cpp
++++ b/RSDKv4/ModAPI.cpp
+@@ -38,7 +38,7 @@ namespace fs = std::filesystem;
+ fs::path resolvePath(fs::path given)
+ {
+     if (given.is_relative())
+-        given = fs::current_path() / given; // thanks for the weird syntax!
++        if (given.string().find(':') == std::string::npos) given = fs::current_path() / given; // thanks for the weird syntax!
+     for (auto &p : fs::directory_iterator{ given.parent_path() }) {
+         char pbuf[0x100];
+         char gbuf[0x100];
+diff --git a/RSDKv4/NativeObjects/MultiplayerScreen.cpp b/RSDKv4/NativeObjects/MultiplayerScreen.cpp
+index 616f334..967df11 100644
+--- a/RSDKv4/NativeObjects/MultiplayerScreen.cpp
++++ b/RSDKv4/NativeObjects/MultiplayerScreen.cpp
+@@ -290,6 +290,18 @@ void MultiplayerScreen_Main(void *objPtr)
+             break;
+         }
+         case MULTIPLAYERSCREEN_STATE_MAIN: {
++#ifdef __vita__
++            extern bool Lobby3DSTake(int *roomCode, int *host);
++            int code = 0, host = 0;
++            if (Lobby3DSTake(&code, &host)) {
++                self->roomCode       = code;
++                self->selectedButton = host ? MULTIPLAYERSCREEN_BUTTON_HOST : MULTIPLAYERSCREEN_BUTTON_JOINROOM;
++                self->buttons[self->selectedButton]->state = PUSHBUTTON_STATE_UNSELECTED;
++                SetRenderMatrix(&self->renderMatrix);
++                self->state = MULTIPLAYERSCREEN_STATE_ACTION;
++                break;
++            }
++#endif
+             CheckKeyDown(&keyDown);
+             CheckKeyPress(&keyPress);
+             SetRenderMatrix(&self->renderMatrix);
+diff --git a/RSDKv4/Networking.cpp b/RSDKv4/Networking.cpp
+index 1be9508..aadf94d 100644
+--- a/RSDKv4/Networking.cpp
++++ b/RSDKv4/Networking.cpp
+@@ -1,5 +1,5 @@
+ #include "RetroEngine.hpp"
+-#if RETRO_USE_NETWORKING
++#if RETRO_USE_NETWORKING && !defined(__vita__)
+ 
+ #include <cstdlib>
+ #include <deque>
+diff --git a/RSDKv4/Reader.cpp b/RSDKv4/Reader.cpp
+index 3071fbf..193a30e 100644
+--- a/RSDKv4/Reader.cpp
++++ b/RSDKv4/Reader.cpp
+@@ -194,6 +194,18 @@ bool LoadFile(const char *filePath, FileInfo *fileInfo)
+         sprintf(filePathBuf, "%s", pathBuf);
+     }
+ #endif
++#ifdef __vita__
++    // the Vita has no working directory, so loose files such as Scripts/ are looked up in the data folder
++#if RETRO_USE_MOD_LOADER
++    if (addPath && !strchr(filePathBuf, ':')) {
++#else
++    if (!strchr(filePathBuf, ':')) {
++#endif
++        char pathBuf[0x100];
++        snprintf(pathBuf, sizeof(pathBuf), "%s%s", BASE_PATH, filePathBuf);
++        StrCopy(filePathBuf, pathBuf);
++    }
++#endif
+ 
+     cFileHandle = NULL;
+ #if !RETRO_USE_ORIGINAL_CODE
+diff --git a/RSDKv4/Renderer.cpp b/RSDKv4/Renderer.cpp
+index 0b58486..1c03262 100644
+--- a/RSDKv4/Renderer.cpp
++++ b/RSDKv4/Renderer.cpp
+@@ -330,8 +330,13 @@ void NewRenderState()
+         }
+     }
+ }
++extern bool skipFrameDraw;
+ void RenderScene()
+ {
++    if (skipFrameDraw) {
++        ResetRenderStates();
++        return;
++    }
+ #if RETRO_USING_OPENGL
+     glDisable(GL_TEXTURE_2D);
+     glDisable(GL_DEPTH_TEST);
+@@ -1056,6 +1061,8 @@ void SetMeshVertexColors(MeshInfo *mesh, byte r, byte g, byte b, byte a)
+ // Rendering
+ void TransferRetroBuffer()
+ {
++    if (skipFrameDraw)
++        return;
+ #if RETRO_USING_OPENGL
+     glBindTexture(GL_TEXTURE_2D, textureList[0].id);
+     if (convertTo32Bit) {
+diff --git a/RSDKv4/RetroEngine.cpp b/RSDKv4/RetroEngine.cpp
+index 5f48c28..f084225 100644
+--- a/RSDKv4/RetroEngine.cpp
++++ b/RSDKv4/RetroEngine.cpp
+@@ -29,8 +29,52 @@ inline int GetLowerRate(int intendRate, int targetRate)
+ }
+ #endif
+ 
++#ifdef __vita__
++#include <psp2/touch.h>
++// The front panel reports 1920x1088 and covers the whole picture
++static void ProcessVitaTouch()
++{
++    SceTouchData data;
++    sceTouchPeek(SCE_TOUCH_PORT_FRONT, &data, 1);
++    memset(touchDown, 0, sizeof(touchDown));
++    touches = 0;
++    for (int i = 0; i < data.reportNum && i < 6; ++i, ++touches) {
++        float x = data.report[i].x / 1919.0f, y = data.report[i].y / 1087.0f;
++        touchDown[touches] = 1;
++        touchX[touches]    = x * SCREEN_XSIZE;
++        touchY[touches]    = y * SCREEN_YSIZE;
++        touchXF[touches]   = x * SCREEN_XSIZE_F - SCREEN_CENTERX_F;
++        touchYF[touches]   = -(y * SCREEN_YSIZE_F - SCREEN_CENTERY_F);
++    }
++}
++#endif
++
++#ifdef __vita__
++#include "VitaOverlay.hpp"
++void OpenDevMenuVita()
++{
++    // the same steps the engine takes for Esc on a PC
++    Engine.devMenu = true;
++#if RETRO_USE_MOD_LOADER
++    if (Engine.gameMode == ENGINE_DEVMENU && stageMode == DEVMENU_MODMENU)
++        RefreshEngine();
++#endif
++    ClearNativeObjects();
++    CREATE_ENTITY(RetroGameLoop);
++    Engine.gameMode = ENGINE_INITDEVMENU;
++}
++#endif
++
+ bool ProcessEvents()
+ {
++#ifdef __vita__
++    vitaui::update();
++    ProcessVitaTouch();
++    if (vitaui::blocksGame()) {
++        memset(touchDown, 0, sizeof(touchDown));
++        touches = 0;
++    }
++#endif
+ #if !RETRO_USE_ORIGINAL_CODE
+ #if RETRO_USING_SDL1 || RETRO_USING_SDL2
+     while (SDL_PollEvent(&Engine.sdlEvents)) {
+@@ -108,6 +152,7 @@ bool ProcessEvents()
+ #endif
+ 
+ #if defined(RETRO_USING_TOUCH) && RETRO_USING_SDL2
++#ifndef __vita__
+             case SDL_FINGERMOTION:
+             case SDL_FINGERDOWN:
+             case SDL_FINGERUP: {
+@@ -130,6 +175,7 @@ bool ProcessEvents()
+                 }
+                 break;
+             }
++#endif // !__vita__
+ #endif //! RETRO_USING_SDL2
+ 
+             case SDL_KEYDOWN:
+@@ -315,6 +361,15 @@ void RetroEngine::Init()
+ 
+     StrCopy(dest, BASE_PATH);
+     StrAdd(dest, Engine.dataFile[0]);
++#endif
++#ifdef __vita__
++    // accept "Data (S2).rsdk", "Data 2.rsdk" and so on when there is no Data.rsdk
++    std::string FindDataPack(const std::string &base);
++    std::string found = FindDataPack(BASE_PATH);
++    if (!found.empty() && found != "Data.rsdk") {
++        StrCopy(dest, BASE_PATH);
++        StrAdd(dest, found.c_str());
++    }
+ #endif
+     CheckRSDKFile(dest);
+ #else
+@@ -417,6 +472,11 @@ void RetroEngine::Init()
+         }
+     }
+ 
++#ifdef __vita__
++    if (!running)
++        return;
++#endif
++
+ #if !RETRO_USE_ORIGINAL_CODE
+     gameType = GAME_SONIC2;
+ #if RETRO_USE_MOD_LOADER
+@@ -558,7 +618,19 @@ void RetroEngine::Run()
+ 
+         if (!(Engine.focusState & 1) || vsPlaying) {
+ #if !RETRO_USE_ORIGINAL_CODE
+-            for (int s = 0; s < gameSpeed; ++s) {
++            // Special Stages are drawn on the CPU. When a frame runs long, run the missed game ticks without
++            // drawing them, so the stage keeps full speed at a lower frame rate
++            extern bool skipFrameDraw;
++            static unsigned long long lastFrame = 0;
++            unsigned long long now              = SDL_GetPerformanceCounter();
++            int ticks                           = 1;
++            if (Engine.gameMode == ENGINE_MAINGAME && activeStageList == STAGELIST_SPECIAL && lastFrame) {
++                ticks = (int)((now - lastFrame + targetFreq / 2) / targetFreq);
++                ticks = ticks < 1 ? 1 : ticks > 3 ? 3 : ticks;
++            }
++            lastFrame = now;
++            for (int s = 0; s < gameSpeed * ticks; ++s) {
++                skipFrameDraw = s < gameSpeed * ticks - 1;
+                 ProcessInput();
+ #endif
+ 
+@@ -578,7 +650,12 @@ void RetroEngine::Run()
+ 
+ #if !RETRO_USE_ORIGINAL_CODE
+ #if RETRO_USING_OPENGL && RETRO_USING_SDL2
++                #ifdef __vita__
++                vitaui::draw();
++                vglSwapBuffers(vitaui::keyboardActive() ? GL_TRUE : GL_FALSE);
++#else
+                 SDL_GL_SwapWindow(Engine.window);
++#endif
+ #endif
+                 frameStep = false;
+             }
+diff --git a/RSDKv4/RetroEngine.hpp b/RSDKv4/RetroEngine.hpp
+index 803ae1f..7dd0c47 100644
+--- a/RSDKv4/RetroEngine.hpp
++++ b/RSDKv4/RetroEngine.hpp
+@@ -101,6 +101,10 @@ typedef unsigned int uint;
+ #define RETRO_USING_MOUSE
+ #define RETRO_USING_TOUCH
+ 
++#if defined(__vita__) && !defined(BASE_PATH)
++#define BASE_PATH "ux0:data/sonic2vita/"
++#endif
++
+ #ifndef BASE_PATH
+ #define BASE_PATH ""
+ #endif
+@@ -197,6 +201,8 @@ typedef unsigned int uint;
+ #define GL_FRAMEBUFFER         GL_FRAMEBUFFER_EXT
+ #define GL_COLOR_ATTACHMENT0   GL_COLOR_ATTACHMENT0_EXT
+ #define GL_FRAMEBUFFER_BINDING GL_FRAMEBUFFER_BINDING_EXT
++#elif defined(__vita__)
++#include <vitaGL.h>
+ #else
+ #include <GL/glew.h>
+ #endif
+diff --git a/RSDKv4/main.cpp b/RSDKv4/main.cpp
+index 9a16d9b..c2b2816 100644
+--- a/RSDKv4/main.cpp
++++ b/RSDKv4/main.cpp
+@@ -48,14 +48,54 @@ void parseArguments(int argc, char *argv[])
+ }
+ #endif
+ 
++#ifdef __vita__
++#include <psp2/touch.h>
++#include <psp2/kernel/processmgr.h>
++#include <psp2/power.h>
++#include <psp2/sysmodule.h>
++#include <psp2/net/net.h>
++#include <psp2/net/netctl.h>
++#include <psp2/io/stat.h>
++int _newlib_heap_size_user = 192 * 1024 * 1024;
++unsigned int sceUserMainThreadStackSize = 1024 * 1024;
++
++static void InitVita()
++{
++    scePowerSetArmClockFrequency(444);
++    scePowerSetGpuClockFrequency(222);
++    scePowerSetBusClockFrequency(222);
++    scePowerSetGpuXbarClockFrequency(166);
++    sceIoMkdir("ux0:data/sonic2vita", 0777);
++    sceIoMkdir("ux0:data/sonic2vita/mods", 0777);
++    int UnpackScripts(const std::string &base);
++    UnpackScripts("ux0:data/sonic2vita/");
++    sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START);
++
++    static char netMemory[1024 * 1024];
++    sceSysmoduleLoadModule(SCE_SYSMODULE_NET);
++    SceNetInitParam param = { netMemory, sizeof(netMemory), 0 };
++    sceNetInit(&param);
++    sceNetCtlInit();
++}
++#endif
++
+ int main(int argc, char *argv[])
+ {
++#ifdef __vita__
++    InitVita();
++#endif
+ #if !RETRO_USE_ORIGINAL_CODE
+     parseArguments(argc, argv);
+ #endif
+ 
+     SDL_SetHint(SDL_HINT_WINRT_HANDLE_BACK_BUTTON, "1");
+     Engine.Init();
++#ifdef __vita__
++    if (!Engine.running) {
++        // the engine has written usage.txt and its log; exit without tearing down a renderer that never started
++        sceKernelExitProcess(0);
++    }
++#endif
+     Engine.Run();
+ 
+ #if !RETRO_USE_ORIGINAL_CODE

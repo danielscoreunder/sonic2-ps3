@@ -1,0 +1,25 @@
+name: PS3 build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble sources
+        run: |
+          python3 ps3/prepare.py
+          git clone --depth 1 -b v2.28.8 https://github.com/Mbed-TLS/mbedtls
+          cd mbedtls
+          python3 scripts/config.py unset MBEDTLS_NET_C
+          python3 scripts/config.py unset MBEDTLS_TIMING_C
+          python3 scripts/config.py set MBEDTLS_NO_PLATFORM_ENTROPY
+          cd .. && curl -fsSLo cacert.pem https://curl.se/ca/cacert.pem
+      - name: Compile
+        run: docker run --rm -v "$PWD:/build" -w /build/ps3 hldtux/ps3dev-sdl2 sh -c 'make -k -j4 pkg 2>&1 | tee /build/build.log; test -f /build/sonic2-ps3.pkg'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: sonic2-ps3
+          path: |
+            sonic2-ps3.pkg
+            build.log
