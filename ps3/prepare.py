@@ -35,6 +35,11 @@ static void InitVita()
 '''
     main.write_text(text[:start] + ps3 + text[start:end] + "\n#endif" + text[end:])
 
+    engine = (r / "RetroEngine.cpp").read_text(errors="surrogateescape")
+    for needed in ("void OpenDevMenuVita()", "vitaui::update()", "vitaui::draw()", "vglSwapBuffers("):
+        if needed not in engine:
+            raise SystemExit(f"RetroEngine.cpp is missing {needed}")
+
     skip = {"VitaOverlay.cpp", "main.cpp"}
     for f in list(r.rglob("*.cpp")) + list(r.rglob("*.hpp")):
         t = f.read_text(errors="surrogateescape")
@@ -117,7 +122,10 @@ def main():
     run("git", "-C", str(src), "checkout", BASE)
     run("git", "-C", str(src), "submodule", "update", "--init", "--recursive")
     run("git", "-C", str(src), "apply", str(ROOT / "vita" / "engine.patch"))
-    shutil.copytree(ROOT / "vita" / "RSDKv4", src / "RSDKv4", dirs_exist_ok=True)
+    # the snapshot's RetroEngine.cpp is older than engine.patch (no dev menu, menu drawing or
+    # special stage speed-up), so the patched file is kept
+    shutil.copytree(ROOT / "vita" / "RSDKv4", src / "RSDKv4", dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("RetroEngine.cpp"))
     port(src)
     print("src/ is ready")
 
