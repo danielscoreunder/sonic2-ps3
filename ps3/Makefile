@@ -9,10 +9,10 @@ CPPS   := $(filter-out %/All.cpp,$(wildcard $(SRC)/RSDKv4/*.cpp $(SRC)/RSDKv4/Na
 CS     := $(SRC)/RSDKv4/fcaseopen.c $(filter-out %/net_sockets.c %/timing.c,$(wildcard $(MBED)/library/*.c))
 OBJS   := $(CPPS:.cpp=.o) $(CS:.c=.o)
 INC    := -Icompat -I$(SRC)/RSDKv4 -I$(SRC)/RSDKv4/NativeObjects -I$(SRC)/dependencies/all/tinyxml2 -I$(SRC)/dependencies/all/stb-image \
-          -I$(MBED)/include -I$(PORTLIBS)/include -I$(PORTLIBS)/include/SDL2 -I$(LIBPSL1GHT_INC)
+          -I$(MBED)/include -I$(PORTLIBS)/include -I$(PORTLIBS)/include/SDL2 $(LIBPSL1GHT_INC)
 CFLAGS := -O3 -mcpu=cell -mhard-float -fno-strict-aliasing -D__PS3__ -DRSDK_AUTOBUILD=1 -DRETRO_USE_MOD_LOADER=0 $(INC)
 CXXFLAGS := $(CFLAGS) -std=gnu++17
-LIBS   := -L$(PORTLIBS)/lib -L$(LIBPSL1GHT_LIB) -lSDL2 -lvorbisfile -lvorbis -logg -lz -lnet -lsysmodule -lsysutil -lgcm_sys -lrsx -lio -laudio -lrt -llv2 -lm
+LIBS   := -L$(PORTLIBS)/lib $(LIBPSL1GHT_LIB) -lSDL2 -lvorbisfile -lvorbis -logg -lz -lnet -lsysmodule -lsysutil -lgcm_sys -lrsx -lio -laudio -lrt -llv2 -lm
 
 all: sonic2.self
 sonic2.elf: $(OBJS)

@@ -55,6 +55,11 @@ static void InitVita()
     # PS3 paths have no ':', so test for a leading slash
     sub(r / "Reader.cpp", "!strchr(filePathBuf, ':')", "filePathBuf[0] != '/'")
 
+    # PS3 toolchain: std::string must be included, and its vorbisfile has no OV_CALLBACKS_NOCLOSE
+    # (all four callbacks are assigned right afterwards anyway)
+    sub(r / "RetroEngine.hpp", "#include <cmath>\n", "#include <cmath>\n#include <string>\n")
+    sub(r / "Audio.cpp", "ov_callbacks callbacks = OV_CALLBACKS_NOCLOSE;", "ov_callbacks callbacks;")
+
     # big-endian audio
     a = r / "Audio.cpp"
     sub(a, ", 0, 2, 1", ", 1, 2, 1")
